@@ -15,7 +15,8 @@ import cli  # (standard library only at import time, as pipeline.py and runner.p
 from pipeline import natural
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_OPTS = {"mode": "fast", "flux_steps": 4, "offline": False, "think": False, "about": "", "names": "",
+LANG_NAMES = {"en": "English", "tr": "Turkish"}  # the languages a chapter can be translated into (cli.LANGS)
+DEFAULT_OPTS = {"mode": "fast", "flux_steps": 4, "lang": "en", "offline": False, "think": False, "about": "", "names": "",
                 "out_dir": "", "private": True, "discard": False}
 QUEUED, RUNNING, STOPPING, STOPPED, DONE, EXISTS, FAILED, REFUSED = (
     "queued", "running", "stopping", "stopped", "done", "exists", "failed", "refused")
@@ -44,6 +45,7 @@ def chips(o):
     """A chapter's settings as the short labels on its row."""
     return ([("Quality, 3 steps" if o["flux_steps"] == 3 else "Quality") if o["mode"] == "quality" else "Fast",
              "Hy-MT2 offline" if o["offline"] else "DeepSeek, thinking" if o["think"] else "DeepSeek"]
+            + [f"→ {LANG_NAMES[o['lang']]}"] * (o["lang"] != "en")
             + ["About the series"] * bool(o["about"]) + ["Names glossary"] * bool(o["names"])
             + ["Private"] * bool(o["private"]) + ["Job deleted when done"] * bool(o["discard"]))
 
@@ -215,7 +217,8 @@ class Chapter:
 
     @property
     def out(self):
-        return cli.output_path(self.stem, Path(self.folder), out_dir=self.opts["out_dir"] or None)
+        return cli.output_path(self.stem, Path(self.folder), out_dir=self.opts["out_dir"] or None,
+                               lang=self.opts["lang"])
 
     def to_json(self):
         return {k: getattr(self, k) for k in self.SAVED} | {"log": self.log[-KEEP_LOG:]}
@@ -230,6 +233,7 @@ class Chapter:
         cmd = [str(cli.PY), "-I", str(ROOT / "cli.py"), *self.paths, f"--out={self.out}", f"--jobs-dir={jobs}"]
         cmd += ["--quality"] if o["mode"] == "quality" else []
         cmd += ["--flux-steps=3"] if o["mode"] == "quality" and o["flux_steps"] == 3 else []
+        cmd += [f"--lang={o['lang']}"] if o["lang"] != "en" else []
         cmd += ["--offline"] if o["offline"] else ["--think"] if o["think"] else []
         cmd += [f"--about={o['about']}"] if o["about"] else []
         cmd += [f"--names={o['names']}"] if o["names"] else []
