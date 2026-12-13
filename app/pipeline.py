@@ -21,7 +21,7 @@ A page that fails at any step is kept untranslated in the output; the job goes o
 to <job>/private.log, and the console and timing.json get only counts, times and error types.
 
 Usage: .venv/bin/python -I pipeline.py IN [IN ...] [-o OUT.cbz] [--mode fast|quality] [--art lama|osor|flux]
-           [--flux-steps 3|4] [--translator deepseek|hymt] [--about TEXT] [--names FILE] [--workers N] [--sequential]
+           [--flux-steps 3|4] [--translator deepseek|hymt] [--lang en|tr] [--about TEXT] [--names FILE] [--workers N] [--sequential]
            [--private] [--resume] [--script FILE] [--format same|png|jpg] [--job DIR] [--vram GB]
   IN            a .cbz/.zip, a folder of images, or image files (pages in natural name order)
   --mode        fast: LaMa for text over artwork (default) | quality: FLUX.2-klein on stable-diffusion.cpp
@@ -29,6 +29,7 @@ Usage: .venv/bin/python -I pipeline.py IN [IN ...] [-o OUT.cbz] [--mode fast|qua
   --flux-steps  FLUX's steps per region: 4 (default), or 3: a fifth less time per region, but a small drawing right
                 beside the text can come out smeared (FINDINGS, "Quality mode: can FLUX cost less?")
   --translator  deepseek (default, the API) | hymt (Hy-MT2-7B, local, offline)
+  --lang        the language to translate into: en (default) | tr (Turkish; English source text is translated too)
   --about       one line about the series for the translator; --names: a name list (glossary JSON)
   --script      letter this translation (a translate.py output keyed by page stem) instead of translating
   --job         work folder (default out/jobs/<input name>); the stage files stay there for inspection
@@ -204,7 +205,8 @@ class Progress:
 # not a repeated sound. read 2: a crop with nothing to read is not text; 3: a line of which only a piece was
 # boxed is read whole (make_crops.unread_line)
 STEP_REVS = {"read": 3, "erase": 5}
-IMAGE_OPTS = ("art", "flux_steps", "private")  # what reading and erasing depend on: a change starts the job over
+IMAGE_OPTS = ("art", "flux_steps", "private", "keep_latin")  # what reading and erasing depend on: a change starts the job over
+TARGET = {"lang": "en"}  # the language of this run (main sets it); the eraser keeps Latin text only for English
 LETTER_OPTS = ("format",)        # what only the lettered pages depend on: a change letters them again
 # every other option is the translation's: a change translates again, keeping the pages read and erased
 
@@ -627,6 +629,7 @@ class GpuLane:
         self.vram = {}  # per page: the most PyTorch held, GB
         self.vram_step = {"read": {}, "erase": {}}  # the same, per step
         import erase
+        erase.KEEP_LATIN = TARGET["lang"] == "en"
         from detect import load_models
         from ocr_route import reader
         self.erase = erase
@@ -832,6 +835,8 @@ def main(argv):
                          "right beside the text can come out smeared")
     ap.add_argument("--translator", choices=["deepseek", "hymt"], default="deepseek",
                     help="deepseek (the API, default) or hymt (Hy-MT2-7B, local and offline)")
+    ap.add_argument("--lang", choices=["en", "tr"], default="en",
+                    help="the language to translate into: en (default) or tr (Turkish; English text is translated too)")
     ap.add_argument("--about", default="", help="one line about the series, for the translator")
     ap.add_argument("--names", help='a JSON glossary {"source name": "English name"}')
     ap.add_argument("--workers", type=int, default=None, help="lettering processes (default: from free RAM)")
@@ -851,6 +856,7 @@ def main(argv):
     ap.add_argument("--job", help="the job folder (default: app/out/jobs/<name>)")
     ap.add_argument("--vram", type=float, default=10.0, help="PyTorch's VRAM ceiling in GB (default: 10)")
     a = ap.parse_args(argv)
+    TARGET["lang"] = a.lang
     if a.think and a.translator != "deepseek":
         ap.error("--think is DeepSeek's thinking mode; it doesn't apply to --translator hymt")
     think = a.translator == "deepseek" and (a.think or bool(os.environ.get("DS_THINK")))
@@ -866,7 +872,7 @@ def main(argv):
     local = a.translator == "hymt" and not a.script
     name = Path(a.inputs[0]).stem if len(a.inputs) == 1 else "job"
     job = Path(a.job) if a.job else ROOT / "out" / "jobs" / name
-    out_cbz = Path(a.out) if a.out else job / f"{name}.en.cbz"
+    out_cbz = Path(a.out) if a.out else job / f"{name}.{a.lang}.cbz"
     # one run at a time on a job folder: reletter.py (the owner's fixes, desktop app) takes the same lock, so a
     # page is never lettered again while this run deletes, writes or packs the pages (held until the run ends)
     import fcntl
@@ -877,6 +883,7 @@ def main(argv):
     # names the pages); the other settings only on translating and lettering, so a change there keeps them
     opts = {"art": art, "flux_steps": a.flux_steps if art == "flux" else None,
             "translator": a.translator, "think": think, "about": a.about, "format": a.format,
+            "lang": a.lang, "keep_latin": a.lang == "en",
             "private": a.private, "names": sha256_of([a.names]) if a.names else None,
             "script": sha256_of([a.script]) if a.script else None}
     sha = sha256_of(a.inputs)
@@ -888,6 +895,8 @@ def main(argv):
             meta = None
         old = dict(meta.get("options", {})) if meta else {}
         old.setdefault("think", False)  # a job from before --think
+        old.setdefault("lang", "en")  # ...and from before --lang
+        old.setdefault("keep_latin", True)
         old.setdefault("flux_steps", 4 if old.get("art") == "flux" else None)  # ...and from before --flux-steps
         if meta is not None and (meta.get("sha256") != sha or any(old.get(k) != opts[k] for k in IMAGE_OPTS)):
             print(f"{job} holds a job for another input, eraser, --flux-steps or --private setting; run without "
@@ -1007,6 +1016,7 @@ def main(argv):
     import translate
     from ocr_route import load_json
     translate.BACKEND["name"] = a.translator
+    translate.TARGET["lang"] = a.lang
     glossary = json.loads(Path(a.names).read_text()) if a.names else {}
     given = json.loads(Path(a.script).read_text()) if a.script else None
     # translations so far; after the shortening step, translation_final.json holds the finished script
@@ -1024,7 +1034,7 @@ def main(argv):
 
     def translate_one(stem, previous, names):
         if given is not None:
-            return given.get(stem) or {"lang": "en", "blocks": [], "skipped": []}
+            return given.get(stem) or {"lang": a.lang, "blocks": [], "skipped": []}
         return clock.run("net", "translate", stem, translate.translate_page, stem, glossary, a.about, previous,
                          names)
 
