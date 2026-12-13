@@ -733,6 +733,12 @@ def sweep_punctuation(rgb, out, regions, log, glyph, bubbles, full_mask):
         full_mask[win] |= m
 
 
+# Latin-script text is kept as drawn when the target is English (it is already in the target script). For a target
+# that is Latin-script but not English (Turkish) English source text must be translated, so it is erased like any other:
+# the pipeline sets this to False (--lang).
+KEEP_LATIN = True
+
+
 def is_latin(text: str) -> bool:
     """True when OCR says the region is already Latin script (nothing to translate into English)."""
     t = "".join(text.split())
@@ -828,7 +834,7 @@ def region_flags(stem, page, regions, det, ocr_fn):
                   if b["file"] in routed and inter(b["box"], r["box"]) >= 0.5 * max(1, area(b["box"]))]
         if inside:
             r["ocr"] = " ".join(routed[f].get("text", "") for f in inside)
-            r["latin"] = all(routed[f]["lang"] == "en" for f in inside)
+            r["latin"] = KEEP_LATIN and all(routed[f]["lang"] == "en" for f in inside)
         else:
             key = ",".join(map(str, r["box_i"]))
             if key not in cache:
@@ -836,7 +842,7 @@ def region_flags(stem, page, regions, det, ocr_fn):
                 cache[key] = ocr_fn()(page.crop((x0, y0, x1, y1)))
                 read = True
             r["ocr"] = cache[key]
-            r["latin"] = is_latin(r["ocr"])
+            r["latin"] = KEEP_LATIN and is_latin(r["ocr"])
         # a region inside an onomatopoeia box is a sound effect, unless a detector is sure it is text: Koharu's
         # weak onomatopoeia boxes can cover half a panel and the narration in it (0.21 over text at 0.97)
         sure_text = any(inter(r["box"], b) >= 0.5 * area(r["box"]) for b in sure)
