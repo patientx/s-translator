@@ -96,8 +96,13 @@ def die_with_parent():
     """preexec_fn for a child server: the kernel stops it when the job dies (even by SIGKILL or a crash), so it
     can't stay behind holding VRAM. SIGKILL, not SIGTERM: llama-server ignores a SIGTERM while it is still
     loading its model and stayed behind with ~8.5 GB (2026-11-07); the servers and workers keep nothing."""
+    if not sys.platform.startswith("linux"):
+        return
     import ctypes
-    ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+    try:
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        pass
 
 
 def durable_write(path, data):
@@ -478,7 +483,8 @@ class LlamaServer:
             port = sk.getsockname()[1]
         self.log = open(self.log_path, "w")
         self.proc = subprocess.Popen([LLAMA_SERVER, *self.args, "--host", "127.0.0.1", "--port", str(port)],
-                                     stdout=self.log, stderr=subprocess.STDOUT, preexec_fn=die_with_parent,
+                                     stdout=self.log, stderr=subprocess.STDOUT,
+                                     preexec_fn=die_with_parent if sys.platform.startswith("linux") else None,
                                      env=server_env(LLAMA_SERVER))
         atexit.register(self.close)
         t = time.time()
