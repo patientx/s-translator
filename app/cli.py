@@ -2,7 +2,7 @@
 
 Each .cbz/.zip file and each folder of page images is one chapter; image files given together are one
 chapter. The chapters are translated one after another, and each translation is saved next to its input as
-<name>.en.cbz. The source language (Japanese, Korean, Chinese) is detected per balloon.
+<name>.en.cbz (--lang tr: <name>.tr.cbz, Turkish). The source language (Japanese, Korean, Chinese) is detected per balloon.
 
 A stopped run (Ctrl-C, a crash, a reboot) continues where it stopped when the same command is run again
 (within 30 days: a job that hasn't moved for longer is deleted). A finished chapter's job is kept for 14 days: translating it again (--force, or -o another file) with other
@@ -45,6 +45,7 @@ ERASE_PER_READ = {"fast": 0.4, "quality": 4.0}
 TAIL_S_PER_PAGE = 1.2
 HYMT_S_PER_PAGE = 4.6  # the local translator runs after the GPU work
 DS_S_PER_PAGE = {False: 1.6, True: 8.0}  # DeepSeek per page, without and with thinking
+LANGS = ("en", "tr")  # the languages to translate into (translate.LANGS; this file imports nothing heavy)
 KEEP_DAYS = 14         # a finished job is kept this long (for translating it again without reading and erasing)
 KEEP_GB = 20           # ...and finished jobs together at most this much (the oldest go first)
 STALE_DAYS = 30        # a job that never finished is kept this long since it last moved (to be resumed)
@@ -73,6 +74,9 @@ def parse(argv):
     g.add_argument("--think", action="store_true",
                    help="DeepSeek's thinking mode: repairs more damaged OCR text, about 5 times slower to translate "
                         "(not with --offline)")
+    g.add_argument("--lang", choices=LANGS, default="en",
+                   help="the language to translate into: en (default) or tr (Turkish; English text in the pages is "
+                        "translated too). The output is <name>.<lang>.cbz")
     g.add_argument("--about", metavar="TEXT", default="",
                    help="one line about the series for the translator (genre, who is who)")
     g.add_argument("--names", metavar="FILE",
@@ -122,7 +126,7 @@ def scan(inputs, force, private=False):
             else:
                 out.append((p.name, [p], p.name, p.parent))
         elif p.suffix.lower() in (".cbz", ".zip"):
-            if p.name.lower().endswith(".en.cbz") and not force:
+            if is_translation(p.name) and not force:
                 skipped.append(f"skipped {x if private else p.name}: it looks like a translation (*.en.cbz; --force "
                                "translates it anyway)")
                 continue
@@ -153,10 +157,15 @@ def chapters(inputs, force, private=False):
     return out
 
 
-def output_path(stem, folder, out=None, out_dir=None):
-    """Where a chapter's translation is saved: -o FILE, else <stem>.en.cbz in --out-dir or next to the input."""
+def is_translation(name):
+    """Whether a file name looks like one of our outputs (<name>.en.cbz, <name>.tr.cbz)."""
+    return any(name.lower().endswith(f".{l}.cbz") for l in LANGS)
+
+
+def output_path(stem, folder, out=None, out_dir=None, lang="en"):
+    """Where a chapter's translation is saved: -o FILE, else <stem>.<lang>.cbz in --out-dir or next to the input."""
     return (Path(out).expanduser().resolve() if out
-            else (Path(out_dir).expanduser().resolve() if out_dir else folder) / f"{stem}.en.cbz")
+            else (Path(out_dir).expanduser().resolve() if out_dir else folder) / f"{stem}.{lang}.cbz")
 
 
 def job_mode(mode, flux_steps=4):
@@ -283,6 +292,7 @@ def run_chapter(i, total, label, paths, out, args, say):
            "--mode", mode, "--translator", translator, "--vram", str(args.vram)]
     cmd += ["--flux-steps", str(args.flux_steps)] if args.flux_steps != 4 else []
     cmd += ["--think"] if args.think else []
+    cmd += ["--lang", args.lang] if args.lang != "en" else []
     cmd += [f"--about={args.about}"] if args.about else []  # (as one argument: the text may start with -)
     cmd += ["--names", str(Path(args.names).expanduser().resolve())] if args.names else []
     cmd += ["--private"] if args.private else []
@@ -425,7 +435,7 @@ def main(argv):
     plan, outs, clash = [], {}, []
     for k, (label, paths, stem, folder) in enumerate(todo, 1):
         name = f"chapter {k}" if args.private else label
-        out = output_path(stem, folder, args.out, args.out_dir)
+        out = output_path(stem, folder, args.out, args.out_dir, args.lang)
         if out in outs:
             if outs[out][1] == paths:
                 continue  # the same chapter given twice
