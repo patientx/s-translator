@@ -1,7 +1,7 @@
 """Job runner: translates every CBZ dropped in an inbox folder, one job at a time, with nobody watching.
 
   <root>/inbox/     drop a .cbz or .zip here; optional settings for one job in <name>.json beside it
-  <root>/outbox/    <name>.en.cbz and <name>.report.txt when its job finishes
+  <root>/outbox/    <name>.en.cbz (<name>.tr.cbz for "lang": "tr") and <name>.report.txt when its job finishes
   <root>/done/      the original (and its .json), moved here once its job finished
   <root>/failed/    the original, when its job couldn't finish after MAX_ATTEMPTS starts (see the report)
   <root>/work/      one folder per job (pipeline.py --job), kept so a stopped job can resume
@@ -13,7 +13,7 @@ runner waits while another program holds the GPU's memory, and writes the system
 job so a hang leaves evidence.
 
 Settings (runner.json, then <name>.json; every key optional):
-  {"mode": "fast" | "quality", "flux_steps": 4 | 3, "translator": "deepseek" | "hymt",
+  {"mode": "fast" | "quality", "flux_steps": 4 | 3, "translator": "deepseek" | "hymt", "lang": "en" | "tr",
    "about": "one line about the series", "names": "/path/to/glossary.json", "private": true, "workers": 6, "vram": 10}
 flux_steps (quality mode only): 3 is about a sixth quicker; a small drawing beside the text can smear (pipeline.py).
 private (default true): page names and text stay out of the console and the report (see pipeline.py).
@@ -39,7 +39,7 @@ from pipeline import InputRefused, check_inputs  # noqa: E402  (stdlib-only at i
 PY = ROOT / ".venv" / "bin" / "python"
 MAX_ATTEMPTS = 5            # starts per job before it is given up (resumes after crashes or reboots count)
 GPU_BUSY_MB = 3000          # VRAM held by other programs above which a job waits (the desktop needs ~1 GB)
-DEFAULTS = {"mode": "fast", "flux_steps": 4, "translator": "deepseek", "about": "", "names": None, "private": True,
+DEFAULTS = {"mode": "fast", "flux_steps": 4, "translator": "deepseek", "lang": "en", "about": "", "names": None, "private": True,
             "workers": None, "vram": 10}
 STOP = {"now": False, "child": None}
 
@@ -198,7 +198,7 @@ def report(root, cbz, work, out, code, s, attempts):
             why = ": ".join(why.split(": ")[:2]) if s["private"] else why
             lines.append(f"  page {num.get(stem, '?')}: kept untranslated ({why})")
     lines.append(f"output: {out.name}" if out.exists() else f"no output (pipeline exit {code})")
-    rep = out.with_name(out.name[:-len(".en.cbz")] + ".report.txt")
+    rep = out.with_name(out.name[:-len(".en.cbz")] + ".report.txt")  # (".tr.cbz" is as long)
     write_whole(rep, "\n".join(lines) + "\n")
     return rep
 
@@ -215,9 +215,9 @@ def run_job(root, cbz):
     if out_f.exists():
         out = root / "outbox" / out_f.read_text()
     else:
-        out, k = root / "outbox" / f"{cbz.stem}.en.cbz", 2
+        out, k = root / "outbox" / f"{cbz.stem}.{s['lang']}.cbz", 2
         while out.exists():  # an earlier job's output of the same name stays
-            out, k = root / "outbox" / f"{cbz.stem} ({k}).en.cbz", k + 1
+            out, k = root / "outbox" / f"{cbz.stem} ({k}).{s['lang']}.cbz", k + 1
         write_whole(out_f, out.name)
     if attempts > MAX_ATTEMPTS:
         log(root, f"{jid}: started {MAX_ATTEMPTS} times without finishing; given up")
@@ -228,6 +228,8 @@ def run_job(root, cbz):
            "-o", str(out), "--mode", s["mode"], "--translator", s["translator"], "--vram", str(s["vram"])]
     if s["mode"] == "quality" and s["flux_steps"] != 4:  # (ignored in fast mode: LaMa has no steps)
         cmd += ["--flux-steps", str(s["flux_steps"])]
+    if s["lang"] != "en":
+        cmd += ["--lang", s["lang"]]
     if s["about"]:
         cmd += [f"--about={s['about']}"]  # (as one argument: the text may start with -)
     if s["names"]:
