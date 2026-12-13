@@ -51,7 +51,7 @@ sys.path.insert(0, str(ROOT))
 import cli  # noqa: E402
 import edits  # noqa: E402
 import qr  # noqa: E402
-from chapters import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, RUNNING, STAGES, STATE_TEXT,  # noqa: E402
+from chapters import (DEFAULT_OPTS, DONE, EXISTS, FAILED, LANG_NAMES, QUEUED, REFUSED, RUNNING, STAGES, STATE_TEXT,  # noqa: E402
                       STOPPED, STOPPING, ZIP_ERRORS, Chapter, carry, chips, deepseek_key, glossary_problem,
                       input_pages, job_busy, job_pages, stamp, tilde)
 from pipeline import LIMITS, natural  # noqa: E402
@@ -295,6 +295,8 @@ class Library:
         except (OSError, ValueError):
             data = {}
         self.options = {**DEFAULT_OPTS, **{k: v for k, v in data.get("options", {}).items() if k in DEFAULT_OPTS}}
+        if self.options.get("lang") not in LANG_NAMES:
+            self.options["lang"] = "en"  # (a saved list from before --lang, or a hand-edited one)
         self.options["out_dir"] = ""
         for d in data.get("chapters", []):
             try:
@@ -354,6 +356,8 @@ class Library:
             o["mode"] = new["mode"]
         if new.get("flux_steps") in (3, 4):
             o["flux_steps"] = new["flux_steps"]
+        if new.get("lang") in LANG_NAMES:
+            o["lang"] = new["lang"]
         for k in ("offline", "think", "private", "discard"):
             if isinstance(new.get(k), bool):
                 o[k] = new[k]
@@ -614,7 +618,7 @@ class Library:
                 dirs.append({"name": e.name, "pages": pages_in(e.path)})
             elif e.is_file() and Path(e.name).suffix.lower() in (".cbz", ".zip"):
                 files.append({"name": e.name, "size": e.stat().st_size,
-                              "translation": e.name.lower().endswith(".en.cbz")})
+                              "translation": cli.is_translation(e.name)})
         rel = "" if d == base else str(d.relative_to(base))
         return {"root": int(root), "name": base.name or "/", "path": rel, "dirs": dirs[:2000], "files": files[:2000],
                 "pages": pages_in(d), "single": len(self.roots) == 1}
@@ -1270,7 +1274,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.json(self.held(lambda: self.lib.log_view(self.lib.by_id(cid), self.query.get("full") == "1")))
 
     def download(self, cid):
-        """The chapter's .en.cbz, as a file to keep."""
+        """The chapter's .en.cbz (.tr.cbz), as a file to keep."""
         with self.lib.lock:
             out = self.lib.by_id(cid).out
         try:
