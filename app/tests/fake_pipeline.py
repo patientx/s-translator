@@ -74,6 +74,7 @@ def main(argv):
     ap.add_argument("--flux-steps", type=int, choices=[3, 4], default=4)
     ap.add_argument("--translator", default="deepseek")
     ap.add_argument("--about", default="")
+    ap.add_argument("--lang", default="en")
     ap.add_argument("--names")
     ap.add_argument("--workers")
     ap.add_argument("--vram")
@@ -84,7 +85,8 @@ def main(argv):
     opts = {"art": {"fast": "lama", "quality": "flux"}[a.mode],
             "flux_steps": a.flux_steps if a.mode == "quality" else None, "private": a.private,
             "translator": a.translator, "think": a.think, "about": a.about,
-            "names": sha256_of([a.names]) if a.names else None}
+            "names": sha256_of([a.names]) if a.names else None,
+            "lang": a.lang, "keep_latin": a.lang == "en"}
     sha = sha256_of(a.inputs)
     meta = None
     if a.resume and (job / "job.json").exists():
