@@ -1,4 +1,4 @@
-"""Translate pages into English. Two backends (--backend, default hymt):
+"""Translate pages into English (or Turkish: --lang tr). Two backends (--backend, default hymt):
   hymt      Hy-MT2-7B (Tencent, translation-only, local) on llama-server (http://127.0.0.1:8083, env MT_URL)
   deepseek  DeepSeek API (model from MODEL, key from DEEPSEEK_API_KEY; both read from the repo's .env, real
             environment variables win). An LLM, so it gets a translator brief, both OCR readings of a balloon
@@ -16,7 +16,7 @@ name keeps the English it got first (a city was "Kemo" on page 1 and "Kokomona" 
 that doesn't mention it).
 
 Usage:
-  translate.py --out out/translate/<run>.json [--backend hymt|deepseek] [--glossary names.json] [--about "..."] stem ...
+  translate.py --out out/translate/<run>.json [--backend hymt|deepseek] [--lang en|tr] [--glossary names.json] [--about "..."] stem ...
   translate.py --shorten out/translate/<run>.json <letter output dir>
       re-translates the blocks the letterer flagged "tight" with a character budget (shorter wording)
 """
@@ -38,6 +38,14 @@ ERASE = OUT_ROOT / "erase"
 URL = os.environ.get("MT_URL", "http://127.0.0.1:8083")
 PARAMS = {"temperature": 0.7, "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05, "seed": 0}  # model card values
 BACKEND = {"name": "hymt"}
+# the target languages: code -> the name the prompts use. Adding one means a line here, an entry in DS_LANG and in
+# letter.LANGS (its font and hyphenation); the English prompts are the ones the benchmarks measured: they stay as they were.
+LANGS = {"en": "English", "tr": "Turkish"}
+TARGET = {"lang": "en"}
+
+
+def target_name():
+    return LANGS[TARGET["lang"]]
 CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
 
 
@@ -53,14 +61,14 @@ def fix_cjk(stem, blocks, glossary, about, previous, names=None):
             if BACKEND["name"] == "deepseek":
                 new = ds_translate(stem, blocks, {"1": i}, glossary, about, previous, names)[0].get("1", t)
             else:
-                new = chat(terminology(glossary, b["src"]) + "Translate the following text into English. Note that you "
+                new = chat(terminology(glossary, b["src"]) + f"Translate the following text into {target_name()}. Note that you "
                            "should only output the translated result without any additional explanation:\n\n" + b["src"])
         except RuntimeError:
             new = t
         if CJK.search(new):
             new = re.sub(r"\s{2,}", " ", CJK.sub("", new)).strip()
             b["cjk_removed"] = True
-        print(f"{stem}: CJK characters in the English of {b['files']}: {t!r} -> {new!r}", flush=True)
+        print(f"{stem}: CJK characters in the {target_name()} of {b['files']}: {t!r} -> {new!r}", flush=True)
         b["text"] = new
 USAGE = {"requests": 0, "prompt": 0, "cache_hit": 0, "completion": 0, "seconds": 0.0}
 
@@ -76,14 +84,13 @@ def load_env():
                 os.environ.setdefault(k.strip().removeprefix("export ").strip(), v.strip().strip("'\""))
 
 
-DS_SYSTEM = """You translate manga, manhwa and manhua into English at the quality of a professional release.
+DS_TEMPLATE = """You translate manga, manhwa and manhua into <<L>> at the quality of a professional release.
 You get one page as JSON: the text of each speech balloon or caption in reading order (read by OCR), sometimes
-a second OCR reading, plus context. Answer with JSON only: {"1": "English", "2": "English", ..., "names": {...}}
+a second OCR reading, plus context. Answer with JSON only: {"1": "<<L>>", "2": "<<L>>", ..., "names": {...}}
 with exactly the same keys as "balloons", and "names".
 
 How to translate:
-- Natural, idiomatic spoken English, the way a good published comic translation reads. Match each speaker's
-  tone (casual, polite, rough, childish) and keep jokes and wordplay working in English.
+<<HOW>>
 - Balloons have a fixed size: prefer concise wording to literal, wordy renderings. Never merge or split
   balloons; every key gets its own line.
 - The source comes from OCR and can contain misread or doubled characters and missing spaces. "alt", when
@@ -91,14 +98,39 @@ How to translate:
   was really written. Fix obvious OCR errors silently; never translate an OCR error literally.
 - Names: use "name_list" exactly when given: it holds the reader's own names and the ones used earlier in this
   chapter. Otherwise romanize consistently (Hepburn for Japanese, Revised Romanization for Korean, pinyin for
-  Chinese), given name first, and keep the same English for a name or term as on the previous page. Drop
+  Chinese), given name first, and keep the same <<L>> for a name or term as on the previous page. Drop
   honorifics unless they carry meaning.
 - "names": the proper names in this page's balloons (people, places, groups, named techniques and things), as
-  {"the name as the source writes it, without honorific": "the English you used for it"}; {} when there is none.
-- Short sounds and interjections in balloons become natural English ones (e.g. Ah, Huh?, Eek!, Phew...).
+  {"the name as the source writes it, without honorific": "the <<L>> you used for it"}; {} when there is none.
+<<SOUNDS>>
 - Mark a stressed word with *asterisks* only when the source clearly stresses it.
 - Keep "..." for trailing or hesitant speech and "!?" where the source has it. No quotation marks around a
-  whole balloon. No notes or explanations."""
+  whole balloon. No notes or explanations.<<EXTRA>>"""
+
+DS_LANG = {
+    "en": {"how": """- Natural, idiomatic spoken English, the way a good published comic translation reads. Match each speaker's
+  tone (casual, polite, rough, childish) and keep jokes and wordplay working in English.""",
+           "sounds": """- Short sounds and interjections in balloons become natural English ones (e.g. Ah, Huh?, Eek!, Phew...).""",
+           "extra": ""},
+    "tr": {"how": """- Natural, idiomatic spoken Turkish (günlük konuşma Türkçesi), the way a good published Turkish comic
+  translation reads. Match each speaker's tone (casual, polite, rough, childish) and keep jokes and wordplay
+  working in Turkish. Turkish runs longer than the source: choose short, punchy wording.""",
+           "sounds": """- Short sounds and interjections in balloons become natural Turkish ones (e.g. Ah, Hı?, Ay!, Off, Oha, Eyvah...).""",
+           "extra": """
+- Spelling: always use the real Turkish letters (ç ğ ı İ ö ş ü); never replace them with ASCII look-alikes. Write
+  the question particle mi/mı/mu/mü as a separate word. Put an apostrophe between a proper name and its suffix
+  (Rin'in, Tokyo'ya).
+- Address: pick "sen" or "siz" from how the speakers relate (age, rank, closeness) and keep it the same for the same
+  pair of speakers. Use the subject-less verb forms Turkish naturally has; don't add "o"/"ben" the way English would.
+- The source may also be English: translate it into Turkish the same way. Leave no English or source-language
+  words in a line, except names."""},
+}
+
+
+def ds_system():
+    d = DS_LANG[TARGET["lang"]]
+    return (DS_TEMPLATE.replace("<<HOW>>", d["how"]).replace("<<SOUNDS>>", d["sounds"])
+            .replace("<<EXTRA>>", d["extra"]).replace("<<L>>", target_name()))
 
 
 def ds_chat(messages, max_tokens=8192, tries=4):
@@ -193,7 +225,7 @@ def ds_translate(stem, blocks, todo, glossary, about, previous, names=None):
     text = " ".join(v for p in page.values() for v in p.values())
     user = {"series": about or None, "name_list": name_list(names, glossary or {}, text),
             "previous_page": previous or [], "balloons": page}
-    msgs = [{"role": "system", "content": DS_SYSTEM},
+    msgs = [{"role": "system", "content": ds_system()},
             {"role": "user", "content": json.dumps(user, ensure_ascii=False)}]
     for _ in range(2):
         d = ds_chat(msgs)
@@ -309,7 +341,7 @@ def translate_page(stem, glossary, about, previous, names=None):
             b["skip"] = "kept by the eraser (sound effect or English)"
         elif not src.strip():
             b["skip"] = "no text"
-        elif lang == "en":
+        elif lang == "en" and TARGET["lang"] == "en":
             if any(inter(boxes[f], k) > 0.5 * area(boxes[f]) for f in used for k in erased):
                 b["text"], b["passthrough"] = src, True  # erased English: put it back unchanged
             else:
@@ -337,7 +369,7 @@ def translate_page(stem, glossary, about, previous, names=None):
         prompt = terminology(glossary, all_src)
         if bg.strip():
             prompt += f"[Background Information]\n{bg.strip()}\n\n"
-        prompt += ("Please translate the following text into English" +
+        prompt += (f"Please translate the following text into {target_name()}" +
                    (", taking the provided background information into consideration" if bg.strip() else "") +
                    ". Keep the JSON structure and keys exactly as they are; translate only the values.\n\n"
                    f"[Source Text]\n{src_json}")
@@ -359,11 +391,11 @@ def translate_page(stem, glossary, about, previous, names=None):
                 q = terminology(glossary, s)
                 if ctx:
                     q += ("[Background Information]\n" + "\n".join(ctx) + "\n\nPlease translate the following text "
-                          "into English, taking the provided background information into consideration. Note that you "
+                          f"into {target_name()}, taking the provided background information into consideration. Note that you "
                           "should only output the translated result without any additional explanation.\n\n"
                           "[Source Text]\n" + s)
                 else:
-                    q += ("Translate the following text into English. Note that you should only output the translated "
+                    q += (f"Translate the following text into {target_name()}. Note that you should only output the translated "
                           "result without any additional explanation:\n\n" + s)
                 try:
                     out[k] = chat(q)
@@ -378,7 +410,7 @@ def translate_page(stem, glossary, about, previous, names=None):
     fix_cjk(stem, blocks, glossary, about, previous, names)
     name = (os.environ.get("MODEL", "deepseek-flash") + (" thinking" if os.environ.get("DS_THINK") else "")
             if BACKEND["name"] == "deepseek" else "Hy-MT2-7B")
-    entry = {"lang": "en", "source": f"machine translation ({name}) of {stem}", "translator": name,
+    entry = {"lang": TARGET["lang"], "source": f"machine translation ({name}) of {stem}", "translator": name,
              "blocks": [b for b in blocks if "text" in b], "skipped": [b for b in blocks if "skip" in b]}
     if found:
         entry["names"] = found
@@ -392,6 +424,7 @@ def shorten(script_path, layout_dir):
     script = json.loads(Path(script_path).read_text())
     n = 0
     for stem, entry in script.items():
+        TARGET["lang"] = entry.get("lang") if entry.get("lang") in LANGS else TARGET["lang"]
         lf = Path(layout_dir) / f"{stem}.layout.json"
         if lf.exists():
             n += shorten_page(stem, entry, json.loads(lf.read_text()))
@@ -433,14 +466,14 @@ def shorten_page(stem, entry, layout, keep=()):
             continue  # nothing but the name ("Gravitatio Onus Scutum!"): there is nothing to take away
         try:
             if entry.get("translator", "Hy-MT2-7B") == "Hy-MT2-7B":
-                new = chat(f"Please translate the following text into English. Note that the translation style "
-                           f"must strictly conform to [short, natural spoken English for a comic speech balloon, "
+                new = chat(f"Please translate the following text into {target_name()}. Note that the translation style "
+                           f"must strictly conform to [short, natural spoken {target_name()} for a comic speech balloon, "
                            f"at most {cap} characters]:\n\n{b['src']}")
             else:  # an LLM can rephrase its own English directly
-                ask = {"source": b["src"], "current_english": old, "max_characters": cap}
+                ask = {"source": b["src"], f"current_{target_name().lower()}": old, "max_characters": cap}
                 if named:
                     ask["names"] = named
-                new = ds_chat([{"role": "system", "content": "You shorten English text for a comic speech balloon "
+                new = ds_chat([{"role": "system", "content": f"You shorten {target_name()} text for a comic speech balloon "
                                 "that is too small for it. Keep the meaning, the speaker's tone and any *emphasis*. "
                                 "Keep every name in \"names\" whole, spelled as it is. "
                                 "Answer with JSON only: {\"text\": \"...\"}."},
@@ -475,6 +508,10 @@ def main(argv):
             about = next(it)
         elif a == "--backend":
             BACKEND["name"] = next(it)
+        elif a == "--lang":
+            TARGET["lang"] = next(it)
+            if TARGET["lang"] not in LANGS:
+                sys.exit(f"--lang: one of {', '.join(LANGS)}")
         else:
             stems.append(a)
     script, previous, names = {}, [], {}
@@ -486,7 +523,7 @@ def main(argv):
             remember(names, script[stem])
         except Exception as e:  # one bad page must not cost the others: record it and go on
             print(f"{stem}: translation FAILED ({type(e).__name__}: {e})", flush=True)
-            script[stem] = {"lang": "en", "error": f"{type(e).__name__}: {e}", "blocks": [], "skipped": []}
+            script[stem] = {"lang": TARGET["lang"], "error": f"{type(e).__name__}: {e}", "blocks": [], "skipped": []}
         out.write_text(json.dumps(script, ensure_ascii=False, indent=1))  # after every page: nothing is lost
     print("wrote", out)
     if USAGE["requests"]:
