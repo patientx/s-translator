@@ -305,7 +305,7 @@ function build() {
     h("p", {class: "muted", text: "CBZ or ZIP files, or page images: images added together are one chapter."}),
     button("btn filled big", "plus", "Add chapters", openAdd),
     h("div", {class: "steps"}, ["Add one chapter or many", "Pick Fast or Quality in the settings",
-      "Translate: read each one here, or download its name.en.cbz"].map((t, i) =>
+      "Translate: read each one here, or download its translated .cbz"].map((t, i) =>
       h("div", null, h("b", {text: String(i + 1)}), h("span", {text: t})))));
   ui.settings = buildSettings();
   ui.side = h("aside", {class: "side"}, ui.settings.el);
@@ -558,6 +558,9 @@ function buildSettings() {
   const quality = tile("quality", "Quality", "15–25 min / 50 pages", "Text on art: FLUX.2");
   const flux3 = check("flux_steps", "Quicker: FLUX in 3 steps",
     "About a sixth quicker · a small drawing beside the text can smear", on => on ? 3 : 4);
+  const toEnglish = button("", null, "English", () => send({lang: "en"}));
+  const toTurkish = button("", null, "Türkçe", () => send({lang: "tr"}));
+  const langHint = h("div", {class: "hint", text: "English text in the pages is translated too · the result is name.tr.cbz"});
   const online = button("", null, "DeepSeek · online", () => send({offline: false}));
   const offline_ = button("", null, "Hy-MT2 · offline", () => send({offline: true}));
   const keyok = h("div", {class: "box good", text: "✓ DeepSeek key found"});
@@ -575,6 +578,7 @@ function buildSettings() {
   st.el = h("div", {class: "settings"},
     h("h2", {text: "Settings for new chapters"}), h("div", {class: "hint", text: "Also used by every chapter not started yet"}),
     h("h3", {text: "Mode"}), h("div", {class: "tiles"}, fast, quality), flux3.el,
+    h("h3", {text: "Translate into"}), h("div", {class: "seg"}, toEnglish, toTurkish), langHint,
     h("h3", {text: "Translation"}), h("div", {class: "seg"}, online, offline_), keyok, nokey, offhint, think.el,
     h("h3", {text: "Series (optional)"}),
     h("label", {class: "field"}, "About the series", about),
@@ -592,6 +596,9 @@ function buildSettings() {
     flux3.box.checked = o.flux_steps === 3;
     flux3.box.disabled = o.mode !== "quality";
     flux3.el.classList.toggle("off", o.mode !== "quality");
+    toEnglish.setAttribute("aria-pressed", o.lang !== "tr");
+    toTurkish.setAttribute("aria-pressed", o.lang === "tr");
+    show(langHint, o.lang === "tr");
     online.setAttribute("aria-pressed", !o.offline);
     offline_.setAttribute("aria-pressed", !!o.offline);
     show(keyok, !o.offline && s.key);
