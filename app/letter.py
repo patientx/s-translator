@@ -29,6 +29,52 @@ FONT_EMPH = os.environ.get("LETTER_FONT_EMPH") or str(ROOT / "fonts" / "ComicNeu
 # symbols the comic font lacks (♪ ♥ ♡ ★ ☆ ※ arrows ♀ ♂...): drawn in this font, glued to their word
 FONT_SYMBOLS = os.environ.get("LETTER_FONT_SYMBOLS") or str(ROOT / "fonts" / "DejaVuSans-Bold.ttf")
 
+# --- target languages (translate.LANGS): the lettering's casing, hyphenation and font follow the script's "lang"
+LANGS = ("en", "tr")
+LANG = "en"
+# Comic Neue has no ğ Ğ İ: Turkish is set in a comic font that has every Turkish letter (LETTER_FONT still wins)
+FONT_FOR = {"tr": str(ROOT / "fonts" / "ComicRelief-Bold.ttf")}
+FONT_EMPH_FOR = {"tr": str(ROOT / "fonts" / "ComicRelief-Bold.ttf")}  # (no italic with the letters: emphasis is not slanted)
+TR_VOWELS = frozenset("aeıioöuü")
+
+
+def set_language(lang):
+    """The language the next pages are lettered in (a worker process calls this for every page it letters)."""
+    global LANG
+    LANG = lang if lang in LANGS else "en"
+
+
+def lettering_font():
+    return os.environ.get("LETTER_FONT") or FONT_FOR.get(LANG) or FONT
+
+
+def emphasis_font():
+    return os.environ.get("LETTER_FONT_EMPH") or FONT_EMPH_FOR.get(LANG) or FONT_EMPH
+
+
+def to_upper(w):
+    """Capitals for the lettering. Turkish has two letters i: i -> İ and ı -> I (Python's upper() gives I for both)."""
+    return w.replace("i", "\u0130").replace("\u0131", "I").upper() if LANG == "tr" else w.upper()
+
+
+def to_lower(w):
+    return w.replace("I", "\u0131").replace("\u0130", "i").lower() if LANG == "tr" else w.lower()
+
+
+class TurkishHyphen:
+    """Pyphen has no Turkish dictionary; Turkish syllables follow a rule: a consonant between two vowels starts the
+    next syllable, of several the last one does, and two vowels side by side are split. inserted(word) -> "ar-ka-daş"
+    like Pyphen's; a piece is never shorter than 2 letters."""
+    @staticmethod
+    def inserted(w):
+        if not w.isalpha():
+            return w
+        v = [i for i, c in enumerate(w) if c in TR_VOWELS]
+        cuts = [b - 1 if b - a > 1 else b for a, b in zip(v, v[1:])]
+        cuts = [c for c in cuts if 2 <= c <= len(w) - 2]
+        return "-".join(w[a:b] for a, b in zip([0] + cuts, cuts + [len(w)]))
+
+
 LEADING = 1.06        # line height / font size (comic lettering is set tight)
 SIZE_PER_SRC = 0.88   # English font size relative to the source character size
 MIN_SIZE = 10        # smallest lettering size on a page of ~1100 px or more; smaller pages scale it down (>= 6 px),
@@ -319,7 +365,7 @@ def parse_words(text: str):
             emph = False
             style = "e"
         if w2:
-            words.append((w2.upper(), style))
+            words.append((to_upper(w2), style))
     return words
 
 
@@ -377,14 +423,17 @@ def tokenize(words, font, hyphenate, font_e=None):
     dic = None
     fsym = None
     if hyphenate:
-        import pyphen
-        dic = pyphen.Pyphen(lang="en_US")
+        if LANG == "tr":
+            dic = TurkishHyphen()
+        else:
+            import pyphen
+            dic = pyphen.Pyphen(lang="en_US")
     for w, style in words:
         start = len(toks)
         f = font_e if (style == "e" and font_e is not None) else font
         parts = [w]
         if dic is not None and sum(c.isalpha() for c in w) >= 9:  # never hyphenate short words
-            parts = dic.inserted(w.lower()).split("-")
+            parts = dic.inserted(to_lower(w)).split("-")
             # restore the original (upper) case fragment by fragment
             out, k = [], 0
             for prt in parts:
@@ -420,10 +469,10 @@ def tokenize(words, font, hyphenate, font_e=None):
 
 def fit(R, words, size, cx, cy, hyphenate=False):
     """Best layout of words inside region R, or None."""
-    font = ImageFont.truetype(FONT, size)
+    font = ImageFont.truetype(lettering_font(), size)
     fonts = {"n": font, "e": font}
-    if os.path.exists(FONT_EMPH):
-        fonts["e"] = ImageFont.truetype(FONT_EMPH, size)
+    if os.path.exists(emphasis_font()):
+        fonts["e"] = ImageFont.truetype(emphasis_font(), size)
     if os.path.exists(FONT_SYMBOLS):
         fonts["s"] = ImageFont.truetype(FONT_SYMBOLS, size)
     space = font.getlength(" ")
@@ -554,8 +603,9 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
     """Letter one page. measured: a dict shared by the two passes of a chapter run, holding each block's largest
     fitting size (the expensive search) so the second pass reuses it. measure_only: stop once the page size is
     known and return (None, page_size); page_size is None when no block fits."""
-    if script.get("lang", "en") != "en":  # the comic fonts have no CJK glyphs: every balloon would keep its source
-        raise ValueError(f"{stem}: only English is lettered, this script is {script['lang']!r}")
+    if script.get("lang", "en") not in LANGS:  # the comic fonts have no CJK glyphs: every balloon would keep its source
+        raise ValueError(f"{stem}: only {', '.join(LANGS)} can be lettered, this script is {script['lang']!r}")
+    set_language(script.get("lang", "en"))
     det = json.loads((DET / f"{stem}.json").read_text())
     orig = np.asarray(Image.open(PAGES / det["page"]).convert("RGB"))
     erased = np.asarray(Image.open(ERASE / f"{stem}.ours.png").convert("RGB"))
